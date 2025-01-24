@@ -7,12 +7,16 @@ This project is a Streamlit application that predicts PI3Kα activity based on m
 ## Installation
 
 1. Clone the repository:
+```
 git clone https://github.com/yourusername/pi3k-activity-predictor.git
 cd pi3k-activity-predictor
+```
 
 2. Create a virtual environment (optional but recommended):
+```
 python -m venv environment_name
 source environment_name/bin/activate 
+```
 
 3. Install the required packages:
 pip install -r requirements.txt
@@ -20,10 +24,11 @@ pip install -r requirements.txt
 ## Usage
 
 1. Run the Streamlit app:
-
+```
 streamlit run app.py
+```
 
-2. Open your web browser and go to the URL displayed in the terminal (usually http://localhost:8501).
+2. Open your web browser and go to the URL displayed in the terminal.
 
 3. Use the application:
 - Upload a file with SMILES (one per line) or use the example data.

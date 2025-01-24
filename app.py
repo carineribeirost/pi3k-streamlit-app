@@ -114,8 +114,12 @@ with tab3:
 with tab4:
     if 'results_df' in st.session_state and st.session_state.results_df is not None:
         st.subheader("Applicability Domain Visualization")
-        fig = appli_domain.generate_applicability_domain_plot(st.session_state.results_df)
+        fig, fig_zoom, fig_PCA = appli_domain.generate_applicability_domain_plot(st.session_state.results_df)
         st.plotly_chart(fig)
+        st.subheader("Zoomed")
+        st.plotly_chart(fig_zoom)
+        st.subheader("PCA")
+        st.plotly_chart(fig_PCA)
     else:
         st.write("No prediction results available. Please run predictions first.")
 

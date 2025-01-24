@@ -21,6 +21,7 @@ class ApplicabilityDomain:
         self.max_distance = MAX_DISTANCE
         self.pca = PCA(n_components=2)
         self.pca.fit(TRAIN_FINGERPRINTS)
+        self.user_pca_df = None
 
     def calculate_leverage(self, X_target: pd.DataFrame) -> np.ndarray:
         X_train = TRAIN_PCA.values
@@ -46,10 +47,10 @@ class ApplicabilityDomain:
     def calculate_user_data_metrics(self, user_fingerprints: pd.DataFrame) -> pd.DataFrame:
         # Aplicar PCA
         user_pca = self.pca.transform(user_fingerprints)
-        user_pca_df = pd.DataFrame(user_pca, columns = ["PCA1", "PCA2"])
+        self.user_pca_df = pd.DataFrame(user_pca, columns = ["PCA0", "PCA1"])
         
         # Calcular leverage
-        user_leverages = self.calculate_leverage(user_pca_df)
+        user_leverages = self.calculate_leverage(self.user_pca_df)
         
         # Calcular distâncias
         user_distances, _ = self.calc_appli_domain(pd.DataFrame(user_pca, columns=['PCA0', 'PCA1']))
@@ -64,11 +65,12 @@ class ApplicabilityDomain:
         
         return results
 
-    def generate_applicability_domain_plot(self, user_data: pd.DataFrame = None) -> go.Figure:
-        fig = go.Figure()
+    def generate_applicability_domain_plot(self, user_data: pd.DataFrame = None) -> Tuple[go.Figure, go.Figure, go.Figure]:
+        # Create the full applicability domain plot
+        fig_full = go.Figure()
 
-        # Adicionar dados de treinamento
-        fig.add_trace(go.Scatter(
+        # Add training data to the full plot
+        fig_full.add_trace(go.Scatter(
             x=TRAIN_DISTANCE,
             y=TRAIN_LEVERAGE,
             mode="markers",
@@ -76,9 +78,9 @@ class ApplicabilityDomain:
             marker=dict(size=4, color='rgba(128, 128, 128, 0.5)')
         ))
 
-        # Adicionar dados do usuário, se fornecidos
+        # Add user data to the full plot, if provided
         if user_data is not None:
-            fig.add_trace(go.Scatter(
+            fig_full.add_trace(go.Scatter(
                 x=user_data["Distance"],
                 y=user_data["Leverage"],
                 mode="markers",
@@ -86,8 +88,8 @@ class ApplicabilityDomain:
                 marker=dict(size=6, color='rgba(255, 0, 0, 0.7)', symbol='star')
             ))
 
-        # Adicionar linhas de limite
-        fig.add_shape(go.layout.Shape(
+        # Add boundary lines to the full plot
+        fig_full.add_shape(go.layout.Shape(
             type="line",
             x0=self.max_distance,
             x1=self.max_distance,
@@ -96,7 +98,7 @@ class ApplicabilityDomain:
             line=dict(color="red", width=2, dash="dashdot"),
         ))
 
-        fig.add_shape(go.layout.Shape(
+        fig_full.add_shape(go.layout.Shape(
             type="line",
             x0=0,
             x1=self.max_distance,
@@ -105,13 +107,81 @@ class ApplicabilityDomain:
             line=dict(color="red", width=2, dash="dashdot"),
         ))
 
-        # Atualizar layout
-        fig.update_layout(
-            title="Applicability Domain Visualization",
+        # Update layout for the full plot
+        fig_full.update_layout(
+            title="Applicability Domain Visualization - Full",
             xaxis_title="Mean Euclidean Distance",
             yaxis_title="Leverage",
             width=800,
             height=600,
         )
 
-        return fig
+        # Create the zoomed-in applicability domain plot
+        fig_zoom = go.Figure()
+
+        # Add training data to the zoomed-in plot
+        fig_zoom.add_trace(go.Scatter(
+            x=TRAIN_DISTANCE,
+            y=TRAIN_LEVERAGE,
+            mode="markers",
+            name="Training Set",
+            marker=dict(size=4, color='rgba(128, 128, 128, 0.5)')
+        ))
+
+        # Add user data to the zoomed-in plot, if provided
+        if user_data is not None:
+            fig_zoom.add_trace(go.Scatter(
+                x=user_data["Distance"],
+                y=user_data["Leverage"],
+                mode="markers",
+                name="User Data",
+                marker=dict(size=6, color='rgba(255, 0, 0, 0.7)', symbol='star')
+            ))
+
+        # Define the x-axis range for the zoomed-in plot
+        max_user_distance = user_data["Distance"].max() if user_data is not None else self.max_distance
+        zoom_x_range = [0, max_user_distance + 0.1]
+
+        # Update layout for the zoomed-in plot
+        fig_zoom.update_layout(
+            title="Applicability Domain Visualization - Zoomed In",
+            xaxis_title="Mean Euclidean Distance (Zoomed)",
+            yaxis_title="Leverage",
+            width=800,
+            height=600,
+            xaxis=dict(range=zoom_x_range)
+        )
+
+        # Create the PCA plot
+        fig_pca = go.Figure()
+
+        # Add training PCA data to the PCA plot
+        fig_pca.add_trace(go.Scatter(
+            x=TRAIN_PCA["PCA0"],
+            y=TRAIN_PCA["PCA1"],
+            mode="markers",
+            name="Training Set",
+            marker=dict(size=4, color='rgba(128, 128, 128, 0.5)')
+        ))
+
+        # Add user PCA data to the PCA plot, if provided
+        if user_data is not None:
+            fig_pca.add_trace(go.Scatter(
+                x=self.user_pca_df["PCA0"],
+                y=self.user_pca_df["PCA1"],
+                mode="markers",
+                name="User Data",
+                marker=dict(size=6, color='rgba(255, 0, 0, 0.7)', symbol='star')
+            ))
+
+        # Update layout for the PCA plot
+        fig_pca.update_layout(
+            title="PCA Visualization",
+            xaxis_title="PCA Component 0",
+            yaxis_title="PCA Component 1",
+            width=800,
+            height=600,
+        )
+
+        return fig_full, fig_zoom, fig_pca
+

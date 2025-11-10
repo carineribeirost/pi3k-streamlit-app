@@ -4,184 +4,149 @@ from sklearn.decomposition import PCA
 import plotly.graph_objects as go
 from typing import Tuple
 from qsar_ad.applicability_domain import kNNDomain
+from sklearn.neighbors import NearestNeighbors
+
 
 TRAIN_DATA = pd.read_csv('data/train_data_complete.csv')
 
 TRAIN_FINGERPRINTS = TRAIN_DATA.iloc[:, 4:-4] 
-TRAIN_PCA = TRAIN_DATA[['PCA0', 'PCA1']]
-TRAIN_LEVERAGE = TRAIN_DATA['leverage']
-TRAIN_DISTANCE = TRAIN_DATA['distance']
 
-LEVERAGE_THRESHOLD = 0.0022
-MAX_DISTANCE = 1.9880
+LEVERAGE_THRESHOLD = 0.0228
+KNN_THRESHOLD = 7.0885
+REGULARIZATION_LAMBDA = 1e-6  # Regularization parameter for numerical stability
 
 class ApplicabilityDomain:
     def __init__(self):
         self.leverage_threshold = LEVERAGE_THRESHOLD
-        self.max_distance = MAX_DISTANCE
+        self.max_distance = KNN_THRESHOLD
         self.pca = PCA(n_components=2)
         self.pca.fit(TRAIN_FINGERPRINTS)
         self.user_pca_df = None
 
+    def calculate_KNN(self, X_target: pd.DataFrame) -> np.ndarray:
+        # Apply regularization to covariance matrix for numerical stability
+        cov_matrix = np.cov(TRAIN_FINGERPRINTS.T)
+        regularized_cov = cov_matrix + REGULARIZATION_LAMBDA * np.eye(cov_matrix.shape[0])
+        VI = np.linalg.inv(regularized_cov)
+        knn = NearestNeighbors(metric='mahalanobis', metric_params={'VI': VI}, n_neighbors=11)
+        knn.fit(TRAIN_FINGERPRINTS)
+
+        train_distances, _ = knn.kneighbors(TRAIN_FINGERPRINTS)
+        train_knn = train_distances[:, 1:].mean(axis=1) 
+
+        target_distances, _ = knn.kneighbors(X_target)
+        target_knn = target_distances[:, :10].mean(axis=1)
+        
+
+        return train_knn, target_knn
+
     def calculate_leverage(self, X_target: pd.DataFrame) -> np.ndarray:
-        X_train = TRAIN_PCA.values
-        X_target = X_target
+        X_train = np.array(TRAIN_FINGERPRINTS)
+        X_target = np.array(X_target)
 
-        xtx_inv = np.linalg.inv(np.dot(X_train.T, X_train))
-        leverages = list()
-        for idx, row in X_target.iterrows():
-            transposed_row = np.transpose(row)
-            leverage = np.dot(np.dot(row, xtx_inv), transposed_row)
-            leverages.append(leverage.round(4))
+        H = X_train @ np.linalg.pinv(X_train.T @ X_train) @ X_train.T
+        train_leverage = np.diag(H)
 
-        leverages = np.diagonal(np.dot(np.dot(X_target, xtx_inv), X_target.T))
+        target_leverage = np.sum(X_target @ np.linalg.pinv(X_train.T @ X_train) * X_target, axis=1)
+
+        return train_leverage, target_leverage
+
+    def calc_appli_domain(self, X_target: pd.DataFrame) -> Tuple[pd.DataFrame, float]:
+        train_knn, target_knn = self.calculate_KNN(X_target)
+        train_leverage, target_leverage = self.calculate_leverage(X_target)
+
+
+        train_results = pd.DataFrame({'Dataset': 'train',
+                                         'KNN_Distance': train_knn,
+                                         'Leverage': train_leverage,
+                                         'KNN_In_Domain': train_knn <= KNN_THRESHOLD,
+                                         'Leverage_In_Domain': train_leverage <= LEVERAGE_THRESHOLD,
+                                         'In_Applicability_Domain': (train_knn <= KNN_THRESHOLD) & (train_leverage <= LEVERAGE_THRESHOLD)})
         
-        return leverages
-
-    def calc_appli_domain(self, data: pd.DataFrame) -> Tuple[pd.DataFrame, float]:
-        appli_domain = kNNDomain(TRAIN_PCA)
-        avg_distance = appli_domain.calculate_applicability_domain(data)
-        df_internal_dist = pd.DataFrame(np.transpose(avg_distance), columns=["distance", "in"])
-        return df_internal_dist, appli_domain.ad_threshold
-
-    def calculate_user_data_metrics(self, user_fingerprints: pd.DataFrame) -> pd.DataFrame:
-        # Aplicar PCA
-        user_pca = self.pca.transform(user_fingerprints)
-        self.user_pca_df = pd.DataFrame(user_pca, columns = ["PCA0", "PCA1"])
         
-        # Calcular leverage
-        user_leverages = self.calculate_leverage(self.user_pca_df)
-        
-        # Calcular distâncias
-        user_distances, _ = self.calc_appli_domain(pd.DataFrame(user_pca, columns=['PCA0', 'PCA1']))
-        
-        # Criar DataFrame com os resultados
-        results = pd.DataFrame({
-            'PCA0': user_pca[:, 0],
-            'PCA1': user_pca[:, 1],
-            'leverage': user_leverages,
-            'distance': user_distances['distance']
-        })
-        
-        return results
+        target_results = pd.DataFrame({'Dataset': 'target',
+                                         'KNN_Distance': target_knn,
+                                         'Leverage': target_leverage,
+                                         'KNN_In_Domain': target_knn <= KNN_THRESHOLD,
+                                         'Leverage_In_Domain': target_leverage <= LEVERAGE_THRESHOLD,
+                                         'In_Applicability_Domain': (target_knn <= KNN_THRESHOLD) & (target_leverage <= LEVERAGE_THRESHOLD)})
+       
+        return train_results, target_results
 
-    def generate_applicability_domain_plot(self, user_data: pd.DataFrame = None) -> Tuple[go.Figure, go.Figure, go.Figure]:
-        # Create the full applicability domain plot
-        fig_full = go.Figure()
+    def generate_applicability_domain_plot(self, train_lev, train_knn, target_lev, target_knn) -> Tuple[go.Figure, go.Figure, go.Figure]:
+        import matplotlib.pyplot as plt
+        import scienceplots
 
-        # Add training data to the full plot
-        fig_full.add_trace(go.Scatter(
-            x=TRAIN_DISTANCE,
-            y=TRAIN_LEVERAGE,
-            mode="markers",
-            name="Training Set",
-            marker=dict(size=4, color='rgba(128, 128, 128, 0.5)')
-        ))
+        plt.style.use(['science', 'ieee', 'no-latex'])
 
-        # Add user data to the full plot, if provided
-        if user_data is not None:
-            fig_full.add_trace(go.Scatter(
-                x=user_data["Distance"],
-                y=user_data["Leverage"],
-                mode="markers",
-                name="User Data",
-                marker=dict(size=6, color='rgba(255, 0, 0, 0.7)', symbol='star')
-            ))
+        # Criar a figura e os eixos
+        fig, ax = plt.subplots(figsize=(6, 4))
 
-        # Add boundary lines to the full plot
-        fig_full.add_shape(go.layout.Shape(
-            type="line",
-            x0=self.max_distance,
-            x1=self.max_distance,
-            y0=0,
-            y1=self.leverage_threshold,
-            line=dict(color="red", width=2, dash="dashdot"),
-        ))
-
-        fig_full.add_shape(go.layout.Shape(
-            type="line",
-            x0=0,
-            x1=self.max_distance,
-            y0=self.leverage_threshold,
-            y1=self.leverage_threshold,
-            line=dict(color="red", width=2, dash="dashdot"),
-        ))
-
-        # Update layout for the full plot
-        fig_full.update_layout(
-            title="Applicability Domain Visualization - Full",
-            xaxis_title="Mean Euclidean Distance",
-            yaxis_title="Leverage",
-            width=800,
-            height=600,
+        # 1. Dataset Interno
+        ax.scatter(
+            train_knn,
+            train_lev,
+            label="Training Set",
+            color='#1f77b4',
+            s=10,  
+            alpha=0.7
         )
 
-        # Create the zoomed-in applicability domain plot
-        fig_zoom = go.Figure()
-
-        # Add training data to the zoomed-in plot
-        fig_zoom.add_trace(go.Scatter(
-            x=TRAIN_DISTANCE,
-            y=TRAIN_LEVERAGE,
-            mode="markers",
-            name="Training Set",
-            marker=dict(size=4, color='rgba(128, 128, 128, 0.5)')
-        ))
-
-        # Add user data to the zoomed-in plot, if provided
-        if user_data is not None:
-            fig_zoom.add_trace(go.Scatter(
-                x=user_data["Distance"],
-                y=user_data["Leverage"],
-                mode="markers",
-                name="User Data",
-                marker=dict(size=6, color='rgba(255, 0, 0, 0.7)', symbol='star')
-            ))
-
-        # Define the x-axis range for the zoomed-in plot
-        max_user_distance = user_data["Distance"].max() if user_data is not None else self.max_distance
-        zoom_x_range = [0, max_user_distance + 0.1]
-
-        # Update layout for the zoomed-in plot
-        fig_zoom.update_layout(
-            title="Applicability Domain Visualization - Zoomed In",
-            xaxis_title="Mean Euclidean Distance (Zoomed)",
-            yaxis_title="Leverage",
-            width=800,
-            height=600,
-            xaxis=dict(range=zoom_x_range)
+        # 2. Dataset Externo
+        ax.scatter(
+            target_knn,
+            target_lev,
+            label="User Data",
+            color="#00CC00",  # Cor verde brilhante solicitada
+            s=10,
+            alpha=0.7
         )
 
-        # Create the PCA plot
-        fig_pca = go.Figure()
-
-        # Add training PCA data to the PCA plot
-        fig_pca.add_trace(go.Scatter(
-            x=TRAIN_PCA["PCA0"],
-            y=TRAIN_PCA["PCA1"],
-            mode="markers",
-            name="Training Set",
-            marker=dict(size=4, color='rgba(128, 128, 128, 0.5)')
-        ))
-
-        # Add user PCA data to the PCA plot, if provided
-        if user_data is not None:
-            fig_pca.add_trace(go.Scatter(
-                x=self.user_pca_df["PCA0"],
-                y=self.user_pca_df["PCA1"],
-                mode="markers",
-                name="User Data",
-                marker=dict(size=6, color='rgba(255, 0, 0, 0.7)', symbol='star')
-            ))
-
-        # Update layout for the PCA plot
-        fig_pca.update_layout(
-            title="PCA Visualization",
-            xaxis_title="PCA Component 0",
-            yaxis_title="PCA Component 1",
-            width=800,
-            height=600,
+        # 1. Linha Vertical (KNN)
+        ax.plot(
+            [KNN_THRESHOLD, KNN_THRESHOLD],  
+            [0, LEVERAGE_THRESHOLD],         
+            color="red",
+            linestyle="dashdot",  # Estilo de linha solicitado
+            linewidth=1.5
         )
 
-        return fig_full, fig_zoom, fig_pca
+        # 2. Linha Horizontal (Leverage)
+        ax.plot(
+            [0, KNN_THRESHOLD],         # Coordenadas X (de 0 até o outro limiar)
+            [LEVERAGE_THRESHOLD, LEVERAGE_THRESHOLD], # Coordenadas Y (fixas)
+            color="red",
+            linestyle="dashdot",
+            linewidth=1.5
+        )
 
+        # Criar o texto da anotação
+        text_str = f"KNN Threshold = {KNN_THRESHOLD:.4f}\nLeverage Threshold = {LEVERAGE_THRESHOLD:.4f}"
+
+        # Definir propriedades da caixa de texto
+        props = dict(boxstyle='round,pad=0.3', facecolor='white', edgecolor='black', linewidth=1)
+
+        # Adicionar o texto
+        ax.text(
+            KNN_THRESHOLD * 0.10, 
+            LEVERAGE_THRESHOLD * 0.8, 
+            text_str,
+            transform=ax.transData, 
+            fontsize=8, 
+            va='top', 
+            ha='left',
+            bbox=props
+        )
+
+        # --- Atualizar Layout (rótulos e legenda) ---
+        ax.set_xlabel("Average KNN Distance")
+        ax.set_ylabel("Leverage")
+
+        # Ajustar limites (o plotly começa em 0 por padrão)
+        ax.set_xlim(left=0, right=KNN_THRESHOLD * 1.05)
+        ax.set_ylim(bottom=0, top=LEVERAGE_THRESHOLD * 1.5)
+
+        # Adicionar legenda (fora da área de plotagem, como no seu original)
+        ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+
+        return fig

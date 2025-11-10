@@ -33,11 +33,14 @@ def process_data(df):
     df['Prediction'] = binary_predictions
 
     # Calculate applicability domain metrics
-    ad_metrics = appli_domain.calculate_user_data_metrics(df_descriptors)
-    df['Leverage'] = ad_metrics['leverage']
-    df['Distance'] = ad_metrics['distance']
+    train, target = appli_domain.calc_appli_domain(df_descriptors)
+    train_df = train[['Leverage', 'KNN_Distance']].copy()
+    train_df.rename(columns={'KNN_Distance': 'Distance'}, inplace=True)
 
-    return df
+    df['Leverage'] = target['Leverage']
+    df['Distance'] = target['KNN_Distance']
+
+    return df, train_df
 
 # Create tabs
 tab1, tab2, tab3, tab4 = st.tabs(["Main", "Histogram", "Bioactive SMILES", "Applicability Domain"])
@@ -52,8 +55,9 @@ with tab1:
             df = pd.DataFrame({"SMILES": smiles_list})
             st.write("Example data loaded:", df.head())
             
-            df = process_data(df)
+            df, train_df = process_data(df)
             st.session_state.results_df = df
+            st.session_state.train_df = train_df
             
             st.write("Prediction Results:")
             st.dataframe(df)
@@ -77,8 +81,9 @@ with tab1:
         df = pd.DataFrame({"SMILES": smiles_list})
         st.write("Uploaded data:", df.head())
 
-        df = process_data(df)
+        df, train_df = process_data(df)
         st.session_state.results_df = df
+        st.session_state.train_df = train_df
 
         st.write("Prediction Results:")
         st.dataframe(df)
@@ -114,12 +119,13 @@ with tab3:
 with tab4:
     if 'results_df' in st.session_state and st.session_state.results_df is not None:
         st.subheader("Applicability Domain Visualization")
-        fig, fig_zoom, fig_PCA = appli_domain.generate_applicability_domain_plot(st.session_state.results_df)
-        st.plotly_chart(fig)
-        st.subheader("Zoomed")
-        st.plotly_chart(fig_zoom)
-        st.subheader("PCA")
-        st.plotly_chart(fig_PCA)
+        train_lev = st.session_state.train_df["Leverage"]
+        train_knn = st.session_state.train_df["Distance"]
+        target_lev = st.session_state.results_df["Leverage"]
+        target_knn = st.session_state.results_df["Distance"]
+        fig = appli_domain.generate_applicability_domain_plot(train_lev, train_knn, target_lev, target_knn)
+        st.pyplot(fig)
+
     else:
         st.write("No prediction results available. Please run predictions first.")
 

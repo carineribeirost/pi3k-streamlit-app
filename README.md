@@ -1,4 +1,4 @@
-# pi3k-streamlit-app
+# PI3K-streamlit-app
 
 # PI3K Activity Predictor
 
